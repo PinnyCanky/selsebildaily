@@ -25,7 +25,7 @@ MAX_PARTS = 8
 LABEL_STYLE = "lbl-a"  # meal başlığı stili: "", "lbl-a", "lbl-b", "lbl-c", "lbl-d"
 
 # (max, min) yazı boyutu px
-SIZES = {"arabic": (96, 46), "meal": (58, 31)}
+SIZES = {"arabic": (96, 46), "meal": (58, 31), "story": (60, 27)}
 
 CORNER = ('<svg viewBox="0 0 100 100"><g stroke="currentColor" stroke-width="3">'
           '<rect x="22" y="22" width="56" height="56"/>'
@@ -95,7 +95,7 @@ def split_text(text: str, n: int, arabic: bool) -> list[str]:
     return parts
 
 
-def page_html(theme: str, a: dict, body: str, size_key: str) -> str:
+def page_html(theme: str, a: dict, body: str, size_key: str, html_class: str = "") -> str:
     base = (TEMPLATES / "base.css").read_text(encoding="utf-8")
     css = (TEMPLATES / f"{theme}.css").read_text(encoding="utf-8")
     css = (base + "\n" + css).replace("{{FONTS}}", FONTS_URI)
@@ -104,7 +104,7 @@ def page_html(theme: str, a: dict, body: str, size_key: str) -> str:
     if a["sajda"]:
         meta += " · ۩ Secde ayeti"
     corners = "".join(f'<div class="corner {p}">{CORNER}</div>' for p in ("tl", "tr", "bl", "br"))
-    return f"""<!doctype html><html lang="tr"><head><meta charset="utf-8"><style>{css}</style></head>
+    return f"""<!doctype html><html lang="tr" class="{html_class}"><head><meta charset="utf-8"><style>{css}</style></head>
 <body class="{LABEL_STYLE}"><div class="frame">{corners}</div>
 <div class="slide">
   <div class="head">
@@ -204,6 +204,49 @@ def render_ayah(a: dict, data: dict, theme: str, outdir: Path, page) -> list[Pat
     return paths
 
 
+def story_body(a: dict, besmele: str, arabic: bool, translit: bool, meal: str, truncated: bool) -> str:
+    bes = f'<div class="besmele">{besmele}</div>' if (arabic and a["besmele_header"]) else ""
+    end = f' <span class="end">۝{str(a["ayah"]).translate(AR_DIGITS)}</span>'
+    ar = f'<div class="arabic">{esc(a["arabic"])}{end}</div>' if arabic else ""
+    tr = f'<div class="translit">{esc(a["okunus"])}</div>' if translit else ""
+    m = esc(meal) + (" …" if truncated else "")
+    cta = ("<span>Mealin devamı</span>, okunuş ve diğer 3 meal gönderide" if truncated
+           else "<span>Elmalılı, S. Ateş ve A. Bulaç</span> mealleri gönderide")
+    return (f'{bes}<div class="fit"><div class="content"><div class="fit-target" FIT_ATTRS>{ar}{tr}'
+            f'<div class="story-meal"><div class="meal-label"><span class="name">Diyanet İşleri Meali</span></div>'
+            f'<div class="meal-text">{m}</div></div></div></div></div>'
+            f'<div class="story-cta">{cta}</div>')
+
+
+def sentences(text: str) -> list[str]:
+    import re
+    return [s for s in re.split(r"(?<=[.!?;:])\s+", text) if s]
+
+
+def render_story(a: dict, data: dict, theme: str, out: Path, page) -> Path:
+    """Tek dikey hikâye görseli. Sığmazsa sırayla: okunuş çıkar -> Arapça çıkar -> meali cümle cümle kısalt."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.parent / "_render.html"
+    meal = a["meals"]["diyanet"]
+    attempts = [(True, True, meal, False), (True, False, meal, False), (False, False, meal, False)]
+    sents = sentences(meal)
+    for k in range(len(sents) - 1, 0, -1):
+        attempts.append((False, False, " ".join(sents[:k]), True))
+    page.set_viewport_size({"width": 1080, "height": 1920})
+    try:
+        for ar, tr, m, trunc in attempts:
+            doc = page_html(theme, a, story_body(a, data["besmele"], ar, tr, m, trunc), "story", "story")
+            png, ok = shoot(page, doc, tmp)
+            if ok:
+                out.write_bytes(png)
+                return out
+        out.write_bytes(png)  # en kısa hâli (yine de taşıyorsa)
+        return out
+    finally:
+        tmp.unlink(missing_ok=True)
+        page.set_viewport_size({"width": 1080, "height": 1350})
+
+
 def find_ayah(data, ref=None, id_=None):
     for a in data["ayahs"]:
         if id_ is not None and a["id"] == id_:
@@ -234,6 +277,7 @@ def main():
     ap.add_argument("--theme", default="both", choices=["classic", "modern", "both"])
     ap.add_argument("--out", default=str(ROOT / "output" / "preview"))
     ap.add_argument("--label", default=None, help="meal başlığı stili: lbl-a/lbl-b/lbl-c/lbl-d")
+    ap.add_argument("--story", action="store_true", help="yalnızca hikâye görseli üret")
     args = ap.parse_args()
     global LABEL_STYLE
     if args.label is not None:
@@ -244,6 +288,10 @@ def main():
     themes = ["classic", "modern"] if args.theme == "both" else [args.theme]
     with Renderer() as r:
         for t in themes:
+            if args.story:
+                p = render_story(a, data, t, Path(args.out).resolve() / t / f"story_{a['surah']:03d}_{a['ayah']:03d}.jpg", r.page)
+                print(f"{t}: hikâye -> {p}")
+                continue
             paths = render_ayah(a, data, t, Path(args.out).resolve() / t, r.page)
             print(f"{t}: {len(paths)} slayt -> {paths[0].parent}")
 

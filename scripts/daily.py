@@ -19,7 +19,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_post import caption, read_state, STATE  # noqa: E402
-from render import ROOT, Renderer, load_data, render_ayah  # noqa: E402
+from render import ROOT, Renderer, load_data, render_ayah, render_story  # noqa: E402
 import ig_api  # noqa: E402
 
 MEDIA = ROOT / "media"
@@ -71,17 +71,27 @@ def publish_carousel(user_id: str, urls: list[str], text: str) -> str:
         children.append(c["id"])
     box = ig_api.api("POST", f"{user_id}/media", media_type="CAROUSEL",
                      children=",".join(children), caption=text)
+    return finish(user_id, box["id"])
+
+
+def finish(user_id: str, container_id: str) -> str:
+    """Konteyner hazır olana kadar bekler ve yayınlar."""
     for _ in range(60):
-        st = ig_api.api("GET", box["id"], fields="status_code").get("status_code")
+        st = ig_api.api("GET", container_id, fields="status_code").get("status_code")
         if st == "FINISHED":
             break
         if st in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"Carousel hazırlanamadı: {st}")
+            raise RuntimeError(f"Medya hazırlanamadı: {st}")
         time.sleep(5)
     else:
-        raise RuntimeError("Carousel zaman aşımı")
-    pub = ig_api.api("POST", f"{user_id}/media_publish", creation_id=box["id"])
+        raise RuntimeError("Medya hazırlama zaman aşımı")
+    pub = ig_api.api("POST", f"{user_id}/media_publish", creation_id=container_id)
     return pub["id"]
+
+
+def publish_story(user_id: str, url: str) -> str:
+    box = ig_api.api("POST", f"{user_id}/media", media_type="STORIES", image_url=url)
+    return finish(user_id, box["id"])
 
 
 def main():
@@ -103,11 +113,17 @@ def main():
     if meta.get("published"):
         print(f"{id_} zaten paylaşılmış; sıra ilerletiliyor.")
     else:
-        if not meta.get("slides"):
+        want_story = state.get("story", True)
+        need_story = want_story and not (folder / "story.jpg").exists()
+        if not meta.get("slides") or need_story:
+            theme = state.get("theme", "modern")
             with Renderer() as r:
-                paths = render_ayah(a, data, state.get("theme", "modern"), folder, r.page)
-            meta = {"id": id_, "ref": f"{a['surah']}:{a['ayah']}", "slides": [p.name for p in paths], "published": False}
-            (folder / "caption.txt").write_text(caption(a, data), encoding="utf-8")
+                if not meta.get("slides"):
+                    paths = render_ayah(a, data, theme, folder, r.page)
+                    meta = {"id": id_, "ref": f"{a['surah']}:{a['ayah']}", "slides": [p.name for p in paths], "published": False}
+                    (folder / "caption.txt").write_text(caption(a, data), encoding="utf-8")
+                if need_story:
+                    render_story(a, data, theme, folder / "story.jpg", r.page)
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt")
         if args.dry_run:
@@ -142,6 +158,16 @@ def main():
             pass
         meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         print("Paylaşıldı:", meta.get("permalink", media_ids))
+
+        # Hikâye: post paylaşıldıktan sonra; başarısız olursa post etkilenmez, sıra yine ilerler
+        if want_story and (folder / "story.jpg").exists() and not meta.get("story_id"):
+            try:
+                meta["story_id"] = publish_story(user_id, f"{base}/story.jpg")
+                print("Hikâye paylaşıldı:", meta["story_id"])
+            except Exception as e:  # noqa: BLE001
+                meta["story_error"] = str(e)[:300]
+                print("UYARI: hikâye paylaşılamadı:", e)
+            meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
     state["next_id"] = id_ + 1
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")

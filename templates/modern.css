@@ -35,6 +35,17 @@ body {
 .meal-label small { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 20px; color: var(--ink-soft); margin-top: 8px; }
 .meal-text { font-family: "Inter", sans-serif; font-weight: 400; line-height: 1.5; letter-spacing: -.005em; color: var(--ink); margin-top: 28px; }
 
+/* --- Hikâye (1080x1920) --- Instagram arayüzü üstte/altta ~220px kapladığı için içerik ortada tutulur */
+.story .slide { padding: 210px 90px 200px; }
+.story .arabic { font-size: 1.7em; }
+.story .translit { font-size: max(24px, .6em); margin-top: .9em; }
+.story .story-meal { margin-top: 1.3em; padding-top: 1.1em; border-top: 1px solid rgba(236, 229, 211, .14); }
+.story .story-meal .meal-label { font-size: 24px; }
+.story .story-meal .meal-label::after { margin-top: 12px; }
+.story .story-meal .meal-text { font-size: 1em; margin-top: 18px; }
+.story .story-cta { text-align: center; font-family: "Inter", sans-serif; font-weight: 600; font-size: 28px; color: var(--accent); margin: 34px 0 26px; }
+.story .story-cta span { color: var(--ink); }
+
 /* --- Meal başlığı alternatifleri --- */
 /* A: Açık renkli kalın başlık, altında altın çizgi */
 .lbl-a .meal-label { font-weight: 700; font-size: 32px; letter-spacing: .08em; color: var(--ink); }

@@ -8,6 +8,7 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 1080px; height: 1350px; overflow: hidden; }
+html.story, html.story body { height: 1920px; }
 body { position: relative; -webkit-font-smoothing: antialiased; }
 
 .slide { position: absolute; inset: 0; display: flex; flex-direction: column; }

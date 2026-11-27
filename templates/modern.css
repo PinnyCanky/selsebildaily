@@ -1,0 +1,57 @@
+/* Modern / sade tema */
+:root {
+  --bg: #0f1916;
+  --ink: #ece5d3;
+  --ink-soft: #93a39b;
+  --accent: #c8a86a;
+}
+body {
+  background:
+    radial-gradient(circle at 85% 8%, rgba(200, 168, 106, .10), transparent 42%),
+    radial-gradient(circle at 10% 95%, rgba(70, 120, 100, .18), transparent 45%),
+    linear-gradient(160deg, #13211d 0%, #0d1513 100%);
+  color: var(--ink);
+}
+.frame, .corner { display: none; }
+
+.slide { padding: 96px 100px 88px; }
+
+.head { display: flex; justify-content: space-between; align-items: flex-start; }
+.head .left { font-family: "Inter", sans-serif; }
+.head .sura-tr { font-weight: 700; font-size: 34px; letter-spacing: -.01em; }
+.head .meta { font-size: 21px; color: var(--ink-soft); margin-top: 6px; font-weight: 400; }
+.head .sura-ar { font-family: "Amiri", serif; font-weight: 700; font-size: 44px; color: var(--accent); direction: rtl; line-height: 1.2; }
+.rule { height: 2px; width: 72px; background: var(--accent); margin-top: 26px; }
+.rule span { display: none; }
+
+.besmele { font-family: "AmiriQuran", serif; direction: rtl; text-align: center; font-size: 42px; color: var(--accent); margin-top: 26px; line-height: 1.8; }
+
+.arabic { color: #f5efe0; }
+.translit { font-family: "Inter", "Amiri", sans-serif; font-size: max(26px, .34em); line-height: 1.5; color: var(--ink-soft); text-align: center; margin-top: 26px; }
+.translit-only .meal-text { font-style: italic; }
+.arabic .end { color: var(--accent); }
+
+.meal-label { font-family: "Inter", sans-serif; font-weight: 600; font-size: 22px; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+.meal-label small { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 20px; color: var(--ink-soft); margin-top: 8px; }
+.meal-text { font-family: "Inter", sans-serif; font-weight: 400; line-height: 1.5; letter-spacing: -.005em; color: var(--ink); margin-top: 28px; }
+
+/* --- Meal başlığı alternatifleri --- */
+/* A: Açık renkli kalın başlık, altında altın çizgi */
+.lbl-a .meal-label { font-weight: 700; font-size: 32px; letter-spacing: .08em; color: var(--ink); }
+.lbl-a .meal-label::after { content: ""; display: block; width: 64px; height: 3px; background: var(--accent); margin-top: 16px; }
+.lbl-a .meal-label small { margin-top: 14px; font-size: 22px; }
+/* B: Altın zeminli rozet */
+.lbl-b .meal-label { font-weight: 700; font-size: 24px; letter-spacing: .14em; color: #10201b; }
+.lbl-b .meal-label .name { display: inline-block; background: var(--accent); padding: 12px 26px; border-radius: 10px; }
+.lbl-b .meal-label small { margin-top: 16px; font-size: 22px; }
+/* C: Altın çerçeveli etiket */
+.lbl-c .meal-label { font-weight: 600; font-size: 26px; letter-spacing: .14em; color: var(--accent); }
+.lbl-c .meal-label .name { display: inline-block; border: 2px solid var(--accent); padding: 12px 26px; border-radius: 10px; }
+.lbl-c .meal-label small { margin-top: 16px; font-size: 22px; }
+/* D: Sol kenarda altın çubuk, normal yazım */
+.lbl-d .meal-label { font-weight: 700; font-size: 38px; letter-spacing: -.01em; text-transform: none; color: var(--ink); border-left: 6px solid var(--accent); padding-left: 24px; }
+.lbl-d .meal-label small { font-size: 22px; margin-top: 6px; }
+
+.foot { display: flex; justify-content: space-between; align-items: center; font-family: "Inter", sans-serif; font-size: 20px; color: var(--ink-soft); padding-top: 20px; border-top: 1px solid rgba(236, 229, 211, .12); }
+.foot .mid { display: none; }
+.foot .handle { color: var(--ink); font-weight: 600; }

@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+output/
+data/raw/
+data/quran.json
+media/**/_render.html
+Logo/

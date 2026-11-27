@@ -1,0 +1,63 @@
+name: Günlük Ayet
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # her gün 06:00 UTC = 09:00 Türkiye
+  workflow_dispatch:       # Actions sekmesinden elle çalıştırma
+    inputs:
+      dry_run:
+        description: "Yalnızca üret, paylaşma"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Bağımlılıklar
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Kur'an verisi (önbellekli)
+        uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: quran-raw-v2
+
+      - name: Veriyi hazırla
+        run: |
+          python scripts/fetch_data.py
+          python scripts/build_data.py
+
+      - name: Git kimliği
+        run: |
+          git config user.name "selsebil-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Üret ve paylaş
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          GRAPH_VERSION: v23.0
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python scripts/daily.py --dry-run
+          else
+            python scripts/daily.py
+          fi

@@ -1,0 +1,17 @@
+@font-face { font-family: "AmiriQuran"; src: url("{{FONTS}}/AmiriQuran-Regular.ttf"); }
+@font-face { font-family: "Amiri"; src: url("{{FONTS}}/Amiri-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Amiri"; src: url("{{FONTS}}/Amiri-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Lora"; src: url("{{FONTS}}/Lora.ttf"); font-weight: 400 700; }
+@font-face { font-family: "Lora"; src: url("{{FONTS}}/Lora-Italic.ttf"); font-weight: 400 700; font-style: italic; }
+@font-face { font-family: "Inter"; src: url("{{FONTS}}/Inter.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Cinzel"; src: url("{{FONTS}}/Cinzel.ttf"); font-weight: 400 900; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1080px; height: 1350px; overflow: hidden; }
+body { position: relative; -webkit-font-smoothing: antialiased; }
+
+.slide { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.fit { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+.arabic { font-family: "AmiriQuran", "Amiri", serif; direction: rtl; text-align: center; line-height: 2.05; }
+.ar-ui { font-family: "Amiri", serif; direction: rtl; }
+.meal-text { text-align: left; hyphens: auto; }

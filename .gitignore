@@ -3,6 +3,7 @@
 __pycache__/
 output/
 data/raw/
+data/audio/
 data/quran.json
 media/**/_render.html
 Logo/

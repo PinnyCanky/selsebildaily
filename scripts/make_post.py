@@ -31,17 +31,16 @@ def caption(a: dict, data: dict) -> str:
         head += "\n۩ Secde ayeti"
     meals = "\n\n".join(f"🔹 {data['meal_names'][k]}:\n{a['meals'][k]}" for k in MEAL_ORDER)
     tags = " ".join("#" + t for t in BASE_TAGS + [tagify(a["surah_tr"]) + "suresi"])
-    foot = "Arapça metin, okunuş ve mealler: Tanzil Projesi (tanzil.net)"
-    full = f"{head}\n\n﴿ {a['arabic']} ﴾\n🔸 Okunuşu: {a['okunus']}\n\n{meals}\n\n{foot}\n\n{tags}"
+    full = f"{head}\n\n﴿ {a['arabic']} ﴾\n🔸 Okunuşu: {a['okunus']}\n\n{meals}\n\n{tags}"
     if len(full) <= CAPTION_LIMIT:
         return full
-    full = f"{head}\n\n﴿ {a['arabic']} ﴾\n\n{meals}\n\n{foot}\n\n{tags}"
+    full = f"{head}\n\n﴿ {a['arabic']} ﴾\n\n{meals}\n\n{tags}"
     if len(full) <= CAPTION_LIMIT:
         return full
-    short = f"{head}\n\n{meals}\n\n{foot}\n\n{tags}"
+    short = f"{head}\n\n{meals}\n\n{tags}"
     if len(short) <= CAPTION_LIMIT:
         return short
-    return f"{head}\n\nMealler (Diyanet, Elmalılı, S. Ateş, A. Bulaç) görsellerde ➡️\n\n{foot}\n\n{tags}"
+    return f"{head}\n\nMealler (Diyanet, Elmalılı, S. Ateş, A. Bulaç) görsellerde ➡️\n\n{tags}"
 
 
 def read_state() -> dict:

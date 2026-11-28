@@ -37,6 +37,14 @@ jobs:
         run: |
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: Tilavet sesi (önbellekli)
+        uses: actions/cache@v4
+        with:
+          path: data/audio
+          key: audio-v1-${{ github.run_id }}
+          restore-keys: audio-v1-
 
       - name: Kur'an verisi (önbellekli)
         uses: actions/cache@v4

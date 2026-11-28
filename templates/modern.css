@@ -47,6 +47,17 @@ body {
 .story .story-cta { text-align: center; font-family: "Inter", sans-serif; font-weight: 600; font-size: 28px; color: var(--accent); margin: 34px 0 26px; }
 .story .story-cta span { color: var(--ink); }
 
+/* --- Reels (1080x1920 video kareleri) --- */
+.reel .reel-text { line-height: 2.15; }
+.reel .reel-text .w.up { opacity: .38; }
+.reel .reel-text .w.cur { color: var(--accent); }
+.reel .reel-text .pm { color: var(--accent); }
+.reel .arrow { position: absolute; display: none; width: 0; height: 0;
+  border-left: 20px solid transparent; border-right: 20px solid transparent; border-bottom: 30px solid var(--accent);
+  filter: drop-shadow(0 0 10px rgba(200, 168, 106, .55)); }
+.reel .reciter { text-align: center; font-family: "Inter", sans-serif; font-size: 26px; color: var(--ink-soft); margin: 30px 0 26px; }
+.reel .reciter span { color: var(--ink); font-weight: 600; }
+
 /* --- Meal başlığı alternatifleri --- */
 /* A: Açık renkli kalın başlık, altında altın çizgi */
 .lbl-a .meal-label { font-weight: 700; font-size: 32px; letter-spacing: .08em; color: var(--ink); }

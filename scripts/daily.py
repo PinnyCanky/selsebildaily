@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_post import caption, read_state, STATE  # noqa: E402
 from render import ROOT, Renderer, load_data, render_ayah, render_story  # noqa: E402
 import ig_api  # noqa: E402
+from reel import make_reel, reel_caption  # noqa: E402
 
 MEDIA = ROOT / "media"
 MAX_CAROUSEL = 10  # Instagram API carousel sınırı
@@ -89,6 +90,12 @@ def finish(user_id: str, container_id: str) -> str:
     return pub["id"]
 
 
+def publish_reel(user_id: str, url: str, text: str, share_to_feed: bool = False) -> str:
+    box = ig_api.api("POST", f"{user_id}/media", media_type="REELS", video_url=url, caption=text,
+                     share_to_feed="true" if share_to_feed else "false")
+    return finish(user_id, box["id"])
+
+
 def publish_story(user_id: str, url: str) -> str:
     box = ig_api.api("POST", f"{user_id}/media", media_type="STORIES", image_url=url)
     return finish(user_id, box["id"])
@@ -115,7 +122,9 @@ def main():
     else:
         want_story = state.get("story", True)
         need_story = want_story and not meta.get("stories")
-        if not meta.get("slides") or need_story:
+        want_reel = state.get("reel", True)
+        need_reel = want_reel and not meta.get("reel")
+        if not meta.get("slides") or need_story or need_reel:
             theme = state.get("theme", "modern")
             with Renderer() as r:
                 if not meta.get("slides"):
@@ -124,8 +133,15 @@ def main():
                     (folder / "caption.txt").write_text(caption(a, data), encoding="utf-8")
                 if need_story:
                     meta["stories"] = [p.name for p in render_story(a, data, theme, folder / "story.jpg", r.page)]
+                if need_reel:
+                    try:
+                        meta["reel"] = make_reel(a, data, theme, folder / "reel.mp4", r.page)
+                    except Exception as e:  # noqa: BLE001  (video üretilemezse post yine paylaşılır)
+                        meta["reel_error"] = str(e)[:300]
+                        print("UYARI: Reels videosu üretilemedi:", e)
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt, {len(meta.get('stories', []))} hikâye karesi")
+        reel_info = f", Reels {meta['reel']['duration_ms'] / 1000:.1f} sn" if meta.get("reel") else ""
+        print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt, {len(meta.get('stories', []))} hikâye karesi{reel_info}")
         if args.dry_run:
             print("Deneme modu: paylaşılmadı ->", folder)
             return
@@ -172,6 +188,16 @@ def main():
             except Exception as e:  # noqa: BLE001
                 meta["story_error"] = str(e)[:300]
                 print("UYARI: hikâye paylaşılamadı:", e)
+            meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        # Reels: yalnızca Arapça + tilavet; başarısız olursa post etkilenmez
+        if want_reel and meta.get("reel") and not meta.get("reel_id"):
+            try:
+                meta["reel_id"] = publish_reel(user_id, f"{base}/{meta['reel']['file']}", reel_caption(a))
+                print("Reels paylaşıldı:", meta["reel_id"])
+            except Exception as e:  # noqa: BLE001
+                meta["reel_error"] = str(e)[:300]
+                print("UYARI: Reels paylaşılamadı:", e)
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
     state["next_id"] = id_ + 1

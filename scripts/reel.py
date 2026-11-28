@@ -1,0 +1,229 @@
+"""Ayet Reels videosu: yalnızca Arapça metin + tilavet sesi; okunan kelimenin altında ok ilerler.
+
+Ses ve kelime zamanlamaları: Quran.com (Mishary Rashid Alafasy, murattal).
+  python scripts/reel.py --ref 1:1            # output/preview/reel_001_001.mp4
+"""
+import argparse
+import html
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import requests
+
+from render import AR_DIGITS, AR_PAUSE, ROOT, Renderer, find_ayah, load_data, page_html
+
+RECITER_ID = 7
+RECITER_NAME = "Mishary Rashid Alafasy"
+AUDIO = ROOT / "data" / "audio"
+FPS = 30
+MIN_SEC = 3.2      # Instagram Reels en az 3 sn
+TAIL_MS = 700      # ayet bitince kısa bekleme
+FONT = (104, 58)   # Arapça yazı boyutu (max, min); min'de sığmazsa sayfalara bölünür
+
+esc = html.escape
+
+JS = """
+window.setup = (maxFs, minFs) => {
+  const t = document.getElementById('t'), fit = document.querySelector('.fit');
+  let fs = maxFs; t.style.fontSize = fs + 'px';
+  while (t.scrollHeight > fit.clientHeight && fs > minFs) { fs -= 2; t.style.fontSize = fs + 'px'; }
+  const spans = [...t.querySelectorAll('span.tok')];
+  const t0 = t.getBoundingClientRect().top;
+  const tops = spans.map(s => Math.round(s.getBoundingClientRect().top - t0));
+  const lines = [...new Set(tops)].sort((a, b) => a - b);
+  const lh = parseFloat(getComputedStyle(t).lineHeight);
+  const pageOfLine = {}; let page = 0, pageTop = lines[0];
+  for (const L of lines) {
+    if (L + lh - pageTop > fit.clientHeight) { page++; pageTop = L; }
+    pageOfLine[L] = page;
+  }
+  window._spans = spans; window._pageOf = tops.map(tp => pageOfLine[tp]);
+  return { fs, pages: page + 1 };
+};
+window.show = (wi) => {
+  const spans = window._spans, pageOf = window._pageOf;
+  let ti = spans.findIndex(s => s.dataset.i == String(wi));
+  const p = ti >= 0 ? pageOf[ti] : pageOf[pageOf.length - 1];
+  spans.forEach((s, k) => {
+    s.style.display = pageOf[k] === p ? '' : 'none';
+    if (s.dataset.i !== undefined) {
+      const i = +s.dataset.i;
+      s.classList.toggle('cur', i === wi);
+      s.classList.toggle('up', wi >= 0 && i > wi);
+    }
+  });
+  const ar = document.getElementById('arrow');
+  if (ti < 0) { ar.style.display = 'none'; return; }
+  const r = spans[ti].getBoundingClientRect();
+  ar.style.display = 'block';
+  ar.style.left = (r.left + r.width / 2 - 20) + 'px';
+  ar.style.top = (r.bottom + 6) + 'px';
+};
+"""
+
+
+def ffmpeg() -> str:
+    p = shutil.which("ffmpeg")
+    if not p:
+        raise RuntimeError("ffmpeg bulunamadı")
+    return p
+
+
+def chapter_info(surah: int) -> dict:
+    AUDIO.mkdir(parents=True, exist_ok=True)
+    p = AUDIO / f"timings_{surah:03d}.json"
+    if not p.exists():
+        r = requests.get(f"https://api.qurancdn.com/api/qdc/audio/reciters/{RECITER_ID}/audio_files",
+                         params={"chapter": surah, "segments": "true"}, timeout=60)
+        r.raise_for_status()
+        p.write_text(json.dumps(r.json()["audio_files"][0], ensure_ascii=False), encoding="utf-8")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def chapter_audio(surah: int, info: dict) -> Path:
+    p = AUDIO / f"{surah:03d}.mp3"
+    if not p.exists():
+        r = requests.get(info["audio_url"], timeout=300)
+        r.raise_for_status()
+        p.write_bytes(r.content)
+    return p
+
+
+def tokens(arabic: str) -> list[tuple[str, int | None]]:
+    """(metin, kelime_no) listesi; vakıf işaretlerinin kelime numarası yoktur."""
+    out, n = [], 0
+    for tok in arabic.split():
+        if all(c in AR_PAUSE for c in tok):
+            out.append((tok, None))
+        else:
+            out.append((tok, n))
+            n += 1
+    return out
+
+
+def word_starts(a: dict, info: dict) -> tuple[list[int], int, int, str]:
+    """Her kelimenin ayet sesinin başından itibaren başlangıç ms'si; (starts, from_ms, to_ms, yöntem)."""
+    vt = next(v for v in info["verse_timings"] if v["verse_key"] == f"{a['surah']}:{a['ayah']}")
+    t_from, t_to = vt["timestamp_from"], vt["timestamp_to"]
+    toks = tokens(a["arabic"])
+    n = sum(1 for _, i in toks if i is not None)
+    segs = {s[0]: s[1] for s in vt.get("segments", []) if len(s) == 3}
+    if segs and max(segs) <= n and len(segs) >= n * 0.6:
+        starts, last = [], 0
+        for k in range(1, n + 1):
+            if k in segs:
+                last = max(last, segs[k] - t_from)
+                starts.append(max(0, last))
+            else:
+                starts.append(None)
+        # eksik kelimeleri komşular arasında doğrusal doldur
+        dur = t_to - t_from
+        for i, s in enumerate(starts):
+            if s is None:
+                prev = next((starts[j] for j in range(i - 1, -1, -1) if starts[j] is not None), 0)
+                nxt = next(((j, starts[j]) for j in range(i + 1, n) if starts[j] is not None), (n, dur))
+                starts[i] = prev + (nxt[1] - prev) // (nxt[0] - i + 1)
+        return starts, t_from, t_to, "kelime zamanlaması"
+    # yedek: harf sayısına göre eşit dağıt
+    words = [t for t, i in toks if i is not None]
+    total = sum(len(w) for w in words)
+    starts, acc = [], 0
+    for w in words:
+        starts.append(int((t_to - t_from) * acc / total))
+        acc += len(w)
+    return starts, t_from, t_to, "eşit dağıtım"
+
+
+def reel_html(a: dict, data: dict, theme: str) -> str:
+    spans = []
+    for tok, i in tokens(a["arabic"]):
+        cls = "tok w" if i is not None else "tok pm"
+        di = f' data-i="{i}"' if i is not None else ""
+        spans.append(f'<span class="{cls}"{di}>{esc(tok)} </span>')
+    spans.append(f'<span class="tok pm">۝{str(a["ayah"]).translate(AR_DIGITS)}</span>')
+    bes = f'<div class="besmele">{data["besmele"]}</div>' if a["besmele_header"] else ""
+    body = (f'{bes}<div class="fit"><div class="content"><div class="arabic reel-text" id="t">{"".join(spans)}</div>'
+            f'</div></div><div class="arrow" id="arrow"></div>'
+            f'<div class="reciter">Kâri: <span>{RECITER_NAME}</span></div>')
+    doc = page_html(theme, a, body, "story", "story reel")
+    return doc.replace("</body>", f"<script>{JS}</script></body>")
+
+
+def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
+    info = chapter_info(a["surah"])
+    mp3 = chapter_audio(a["surah"], info)
+    starts, t_from, t_to, method = word_starts(a, info)
+    audio_ms = t_to - t_from
+    total_ms = max(audio_ms + TAIL_MS, int(MIN_SEC * 1000))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        # 1) ayet sesini kes
+        aud = td / "a.m4a"
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(mp3), "-ss", f"{t_from / 1000:.3f}",
+                        "-to", f"{t_to / 1000:.3f}", "-af", "afade=t=out:st=%.3f:d=0.25" % max(0, audio_ms / 1000 - 0.25),
+                        "-c:a", "aac", "-b:a", "160k", str(aud)], check=True)
+        # 2) her kelime için bir kare
+        html_p = td / "reel.html"
+        html_p.write_text(reel_html(a, data, theme), encoding="utf-8")
+        page.set_viewport_size({"width": 1080, "height": 1920})
+        try:
+            page.goto(html_p.as_uri(), wait_until="load")
+            page.evaluate("Promise.all([...document.fonts].map(f => f.load())).then(() => document.fonts.ready).then(() => true)")
+            layout = page.evaluate(f"window.setup({FONT[0]}, {FONT[1]})")
+            frames = []
+            for i, s in enumerate(starts):
+                page.evaluate(f"window.show({i})")
+                f = td / f"f{i:04d}.png"
+                page.screenshot(path=str(f))
+                end = starts[i + 1] if i + 1 < len(starts) else total_ms
+                frames.append((f, max(1, end - (s if i else 0))))
+        finally:
+            page.set_viewport_size({"width": 1080, "height": 1350})
+        # 3) kareler + ses -> mp4
+        lst = td / "list.txt"
+        lines = []
+        for f, d in frames:
+            lines += [f"file '{f.as_posix()}'", f"duration {d / 1000:.3f}"]
+        lines.append(f"file '{frames[-1][0].as_posix()}'")
+        lst.write_text("\n".join(lines), encoding="utf-8")
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+                        "-i", str(aud), "-map", "0:v", "-map", "1:a", "-af", "apad",
+                        "-vf", f"fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                        "-profile:v", "high", "-c:a", "aac", "-b:a", "160k", "-t", f"{total_ms / 1000:.3f}",
+                        "-movflags", "+faststart", str(out)], check=True)
+    return {"file": out.name, "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
+            "font_px": layout["fs"], "timing": method, "reciter": RECITER_NAME}
+
+
+def reel_caption(a: dict) -> str:
+    from make_post import BASE_TAGS, tagify, TOTAL
+    head = (f"🎧 {a['surah_tr']} Suresi, {a['ayah']}. ayet ({a['surah']}:{a['ayah']})\n"
+            f"Kâri: {RECITER_NAME} · Ayet {a['id']}/{TOTAL}")
+    tags = " ".join("#" + t for t in BASE_TAGS + ["reels", "kuranreels", "tilavet", tagify(a["surah_tr"]) + "suresi"])
+    foot = "Mealler (Diyanet, Elmalılı, S. Ateş, A. Bulaç) günün gönderisinde."
+    full = f"{head}\n\n﴿ {a['arabic']} ﴾\n🔸 Okunuşu: {a['okunus']}\n\n{foot}\n\n{tags}"
+    if len(full) <= 2200:
+        return full
+    return f"{head}\n\n🔸 Okunuşu: {a['okunus']}\n\n{foot}\n\n{tags}" if len(a["okunus"]) < 1500 else f"{head}\n\n{foot}\n\n{tags}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", required=True)
+    ap.add_argument("--out", default=str(ROOT / "output" / "preview"))
+    args = ap.parse_args()
+    data = load_data()
+    s, n = map(int, args.ref.split(":"))
+    a = find_ayah(data, (s, n))
+    out = Path(args.out).resolve() / f"reel_{s:03d}_{n:03d}.mp4"
+    with Renderer() as r:
+        info = make_reel(a, data, "modern", out, r.page)
+    print(json.dumps(info, ensure_ascii=False), "->", out)
+
+
+if __name__ == "__main__":
+    main()

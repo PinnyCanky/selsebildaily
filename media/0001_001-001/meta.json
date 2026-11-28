@@ -14,5 +14,14 @@
  ],
  "published_at": "2026-11-27 23:51:22",
  "permalink": "https://www.instagram.com/p/DgQ5r72DjxL/",
- "story_id": "18157813813527394"
+ "story_id": "18157813813527394",
+ "reel": {
+  "file": "reel.mp4",
+  "duration_ms": 6790,
+  "words": 4,
+  "pages": 1,
+  "timing": "kelime zamanlaması",
+  "reciter": "Mishary Rashid Alafasy"
+ },
+ "reel_id": "18123817736005421"
 }

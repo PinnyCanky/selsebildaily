@@ -114,7 +114,7 @@ def main():
         print(f"{id_} zaten paylaşılmış; sıra ilerletiliyor.")
     else:
         want_story = state.get("story", True)
-        need_story = want_story and not (folder / "story.jpg").exists()
+        need_story = want_story and not meta.get("stories")
         if not meta.get("slides") or need_story:
             theme = state.get("theme", "modern")
             with Renderer() as r:
@@ -123,9 +123,9 @@ def main():
                     meta = {"id": id_, "ref": f"{a['surah']}:{a['ayah']}", "slides": [p.name for p in paths], "published": False}
                     (folder / "caption.txt").write_text(caption(a, data), encoding="utf-8")
                 if need_story:
-                    render_story(a, data, theme, folder / "story.jpg", r.page)
+                    meta["stories"] = [p.name for p in render_story(a, data, theme, folder / "story.jpg", r.page)]
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt")
+        print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt, {len(meta.get('stories', []))} hikâye karesi")
         if args.dry_run:
             print("Deneme modu: paylaşılmadı ->", folder)
             return
@@ -160,10 +160,15 @@ def main():
         print("Paylaşıldı:", meta.get("permalink", media_ids))
 
         # Hikâye: post paylaşıldıktan sonra; başarısız olursa post etkilenmez, sıra yine ilerler
-        if want_story and (folder / "story.jpg").exists() and not meta.get("story_id"):
+        if want_story and meta.get("stories"):
+            story_ids = meta.get("story_ids", [])
             try:
-                meta["story_id"] = publish_story(user_id, f"{base}/story.jpg")
-                print("Hikâye paylaşıldı:", meta["story_id"])
+                for i, name in enumerate(meta["stories"]):
+                    if i < len(story_ids):
+                        continue  # önceki denemede paylaşılmış
+                    story_ids.append(publish_story(user_id, f"{base}/{name}"))
+                    meta["story_ids"] = story_ids
+                print(f"Hikâye paylaşıldı: {len(story_ids)} kare")
             except Exception as e:  # noqa: BLE001
                 meta["story_error"] = str(e)[:300]
                 print("UYARI: hikâye paylaşılamadı:", e)

@@ -204,18 +204,25 @@ def render_ayah(a: dict, data: dict, theme: str, outdir: Path, page) -> list[Pat
     return paths
 
 
-def story_body(a: dict, besmele: str, arabic: bool, translit: bool, meal: str, truncated: bool) -> str:
-    bes = f'<div class="besmele">{besmele}</div>' if (arabic and a["besmele_header"]) else ""
-    end = f' <span class="end">۝{str(a["ayah"]).translate(AR_DIGITS)}</span>'
-    ar = f'<div class="arabic">{esc(a["arabic"])}{end}</div>' if arabic else ""
+CTA_OTHERS = "<span>Elmalılı, S. Ateş ve A. Bulaç</span> mealleri gönderide"
+
+
+def story_body(a: dict, besmele: str, arabic: str | None, last_part: bool, first_part: bool,
+               translit: bool, meal: str | None, truncated: bool, cta: str) -> str:
+    bes = f'<div class="besmele">{besmele}</div>' if (arabic and first_part and a["besmele_header"]) else ""
+    ar = ""
+    if arabic:
+        end = (f' <span class="end">۝{str(a["ayah"]).translate(AR_DIGITS)}</span>' if last_part else " …")
+        ar = f'<div class="arabic">{"… " if not first_part else ""}{esc(arabic)}{end}</div>'
     tr = f'<div class="translit">{esc(a["okunus"])}</div>' if translit else ""
-    m = esc(meal) + (" …" if truncated else "")
-    cta = ("<span>Mealin devamı</span>, okunuş ve diğer 3 meal gönderide" if truncated
-           else "<span>Elmalılı, S. Ateş ve A. Bulaç</span> mealleri gönderide")
-    return (f'{bes}<div class="fit"><div class="content"><div class="fit-target" FIT_ATTRS>{ar}{tr}'
-            f'<div class="story-meal"><div class="meal-label"><span class="name">Diyanet İşleri Meali</span></div>'
-            f'<div class="meal-text">{m}</div></div></div></div></div>'
-            f'<div class="story-cta">{cta}</div>')
+    ml = ""
+    if meal:
+        m = esc(meal) + (" …" if truncated else "")
+        cls = "story-meal" if arabic else "story-meal solo"
+        ml = (f'<div class="{cls}"><div class="meal-label"><span class="name">Diyanet İşleri Meali</span></div>'
+              f'<div class="meal-text">{m}</div></div>')
+    return (f'{bes}<div class="fit"><div class="content"><div class="fit-target" FIT_ATTRS>{ar}{tr}{ml}'
+            f'</div></div></div><div class="story-cta">{cta}</div>')
 
 
 def sentences(text: str) -> list[str]:
@@ -223,25 +230,67 @@ def sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?;:])\s+", text) if s]
 
 
-def render_story(a: dict, data: dict, theme: str, out: Path, page) -> Path:
-    """Tek dikey hikâye görseli. Sığmazsa sırayla: okunuş çıkar -> Arapça çıkar -> meali cümle cümle kısalt."""
+def render_story(a: dict, data: dict, theme: str, out: Path, page) -> list[Path]:
+    """Dikey hikâye kare(ler)i. Hepsi tek kareye sığarsa 1 kare;
+    sığmazsa: Arapça (+okunuş) ayrı kare(ler)de, Diyanet meali ayrı karede.
+    Dosyalar: story.jpg, story_2.jpg, ..."""
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / "_render.html"
+    bes = data["besmele"]
     meal = a["meals"]["diyanet"]
-    attempts = [(True, True, meal, False), (True, False, meal, False), (False, False, meal, False)]
-    sents = sentences(meal)
-    for k in range(len(sents) - 1, 0, -1):
-        attempts.append((False, False, " ".join(sents[:k]), True))
+
+    def try_frame(body):
+        return shoot(page, page_html(theme, a, body, "story", "story"), tmp)
+
     page.set_viewport_size({"width": 1080, "height": 1920})
     try:
-        for ar, tr, m, trunc in attempts:
-            doc = page_html(theme, a, story_body(a, data["besmele"], ar, tr, m, trunc), "story", "story")
-            png, ok = shoot(page, doc, tmp)
+        frames: list[bytes] = []
+        png, ok = try_frame(story_body(a, bes, a["arabic"], True, True, True, meal, False, CTA_OTHERS))
+        if ok:
+            frames = [png]
+        else:
+            # 1) Arapça kare(ler)i: önce okunuşla tek kare, sonra okunuşsuz, sonra 2-3 parçaya bölerek
+            nxt = "Meali <span>bir sonraki karede</span>"
+            ar_frames = None
+            for with_tr in (True, False):
+                png, ok = try_frame(story_body(a, bes, a["arabic"], True, True, with_tr, None, False, nxt))
+                if ok:
+                    ar_frames = [png]
+                    break
+            if ar_frames is None:
+                for n in (2, 3, 4):
+                    parts = split_text(a["arabic"], n, True)
+                    shots = []
+                    for i, p in enumerate(parts):
+                        png, ok = try_frame(story_body(a, bes, p, i == len(parts) - 1, i == 0, False, None, False,
+                                                       nxt if i == len(parts) - 1 else "Devamı <span>sonraki karede</span>"))
+                        shots.append(png)
+                        if not ok:
+                            break
+                    if ok:
+                        ar_frames = shots
+                        break
+                ar_frames = ar_frames or shots
+            # 2) Meal karesi: tamamı; sığmazsa cümle cümle kısalt
+            meal_png = None
+            png, ok = try_frame(story_body(a, bes, None, True, True, False, meal, False, CTA_OTHERS))
             if ok:
-                out.write_bytes(png)
-                return out
-        out.write_bytes(png)  # en kısa hâli (yine de taşıyorsa)
-        return out
+                meal_png = png
+            else:
+                sents = sentences(meal)
+                for k in range(len(sents) - 1, 0, -1):
+                    png, ok = try_frame(story_body(a, bes, None, True, True, False, " ".join(sents[:k]), True,
+                                                   "<span>Mealin devamı</span> ve diğer 3 meal gönderide"))
+                    if ok:
+                        break
+                meal_png = png
+            frames = ar_frames + [meal_png]
+        paths = []
+        for i, f in enumerate(frames):
+            p = out if i == 0 else out.with_name(f"{out.stem}_{i + 1}{out.suffix}")
+            p.write_bytes(f)
+            paths.append(p)
+        return paths
     finally:
         tmp.unlink(missing_ok=True)
         page.set_viewport_size({"width": 1080, "height": 1350})
@@ -289,8 +338,8 @@ def main():
     with Renderer() as r:
         for t in themes:
             if args.story:
-                p = render_story(a, data, t, Path(args.out).resolve() / t / f"story_{a['surah']:03d}_{a['ayah']:03d}.jpg", r.page)
-                print(f"{t}: hikâye -> {p}")
+                ps = render_story(a, data, t, Path(args.out).resolve() / t / f"story_{a['surah']:03d}_{a['ayah']:03d}.jpg", r.page)
+                print(f"{t}: hikâye {len(ps)} kare -> {[p.name for p in ps]}")
                 continue
             paths = render_ayah(a, data, t, Path(args.out).resolve() / t, r.page)
             print(f"{t}: {len(paths)} slayt -> {paths[0].parent}")

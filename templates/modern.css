@@ -40,6 +40,7 @@ body {
 .story .arabic { font-size: 1.7em; }
 .story .translit { font-size: max(24px, .6em); margin-top: .9em; }
 .story .story-meal { margin-top: 1.3em; padding-top: 1.1em; border-top: 1px solid rgba(236, 229, 211, .14); }
+.story .story-meal.solo { margin-top: 0; padding-top: 0; border-top: 0; }
 .story .story-meal .meal-label { font-size: 24px; }
 .story .story-meal .meal-label::after { margin-top: 12px; }
 .story .story-meal .meal-text { font-size: 1em; margin-top: 18px; }

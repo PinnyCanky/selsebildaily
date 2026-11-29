@@ -140,7 +140,8 @@ def main():
                         meta["reel_error"] = str(e)[:300]
                         print("UYARI: Reels videosu üretilemedi:", e)
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-        reel_info = f", Reels {meta['reel']['duration_ms'] / 1000:.1f} sn" if meta.get("reel") else ""
+        reel_info = (f", Reels {meta['reel']['duration_ms'] / 1000:.1f} sn (ses: {meta['reel'].get('audio', '?')})"
+                     if meta.get("reel") else "")
         print(f"{id_} ({meta['ref']}): {len(meta['slides'])} slayt, {len(meta.get('stories', []))} hikâye karesi{reel_info}")
         if args.dry_run:
             print("Deneme modu: paylaşılmadı ->", folder)

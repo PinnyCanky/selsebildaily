@@ -166,23 +166,94 @@ def reel_html(a: dict, data: dict, theme: str) -> str:
     return doc.replace("</body>", f"<script>{JS}</script></body>")
 
 
+BACKUP_AUDIO = [
+    ("Quran.com ayet kaydı", "https://verses.quran.com/Alafasy/mp3/{s:03d}{a:03d}.mp3"),
+    ("EveryAyah ayet kaydı", "https://everyayah.com/data/Alafasy_128kbps/{s:03d}{a:03d}.mp3"),
+]
+
+
+def probe_ms(path: Path) -> int:
+    ffprobe = shutil.which("ffprobe") or ffmpeg().replace("ffmpeg", "ffprobe")
+    r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True, check=True)
+    return int(float(r.stdout.strip()) * 1000)
+
+
+def encode_audio(src: Path, dst: Path, start_ms: int | None = None, end_ms: int | None = None) -> int:
+    """Sesi (gerekirse keserek) AAC'ye çevirir, sonuna kısa fade ekler, duyulabilir olduğunu doğrular; süreyi döner."""
+    dur = (end_ms - start_ms) if start_ms is not None else probe_ms(src)
+    # atrim + asetpts: zaman damgaları ayetin başından sıfırlanır; afade bu yüzden ayete göre doğru zamanda başlar
+    trim = f"atrim=start={start_ms / 1000:.3f}:end={end_ms / 1000:.3f},asetpts=PTS-STARTPTS," if start_ms is not None else ""
+    af = f"{trim}afade=t=out:st={max(0, dur / 1000 - 0.25):.3f}:d=0.25"
+    subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(src), "-af", af,
+                    "-c:a", "aac", "-b:a", "160k", str(dst)], check=True)
+    check_loud(dst, "ayet sesi")
+    return dur
+
+
+def even_starts(a: dict, dur: int) -> list[int]:
+    words = [t for t, i in tokens(a["arabic"]) if i is not None]
+    total = sum(len(w) for w in words)
+    starts, acc = [], 0
+    for w in words:
+        starts.append(int(dur * acc / total))
+        acc += len(w)
+    return starts
+
+
+def get_audio(a: dict, td: Path) -> dict:
+    """Sesi sırayla dener: sure kaydı -> sure kaydını yeniden indir -> Quran.com ayet kaydı -> EveryAyah ayet kaydı.
+    Hiçbiri olmazsa ses=None döner (video sessiz üretilir ama yine paylaşılır)."""
+    errors: list[str] = []
+    aud = td / "a.m4a"
+    base = None  # sure kaydının kelime zamanlaması (yedek kayıtlarda oranlanarak kullanılır)
+    for attempt in ("sure kaydı", "sure kaydı (yeniden indirildi)"):
+        try:
+            if attempt.endswith("indirildi)"):
+                for p in (AUDIO / f"{a['surah']:03d}.mp3", AUDIO / f"timings_{a['surah']:03d}.json"):
+                    p.unlink(missing_ok=True)
+            info = chapter_info(a["surah"])
+            starts, t_from, t_to, method = word_starts(a, info)
+            base = (starts, t_to - t_from, method)
+            mp3 = chapter_audio(a["surah"], info)
+            dur = encode_audio(mp3, aud, t_from, t_to)
+            return {"path": aud, "starts": starts, "ms": dur, "source": attempt, "timing": method, "errors": errors}
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{attempt}: {str(e)[:150]}")
+    for name, tpl in BACKUP_AUDIO:
+        try:
+            src = td / "backup.mp3"
+            r = requests.get(tpl.format(s=a["surah"], a=a["ayah"]), timeout=120)
+            r.raise_for_status()
+            src.write_bytes(r.content)
+            dur = encode_audio(src, aud)
+            if base:  # aynı kâri: sure kaydındaki kelime zamanlarını yeni süreye oranla
+                starts = [int(s * dur / base[1]) for s in base[0]]
+                method = base[2] + " (oranlandı)"
+            else:
+                starts, method = even_starts(a, dur), "eşit dağıtım"
+            return {"path": aud, "starts": starts, "ms": dur, "source": name, "timing": method, "errors": errors}
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {str(e)[:150]}")
+    # Son çare: sessiz video
+    if base:
+        starts, dur, method = base
+    else:
+        dur = max(int(MIN_SEC * 1000), 700 * len(even_starts(a, 1)))
+        starts, method = even_starts(a, dur), "eşit dağıtım"
+    return {"path": None, "starts": starts, "ms": dur, "source": "yok (sessiz)", "timing": method, "errors": errors}
+
+
 def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
-    info = chapter_info(a["surah"])
-    mp3 = chapter_audio(a["surah"], info)
-    starts, t_from, t_to, method = word_starts(a, info)
-    audio_ms = t_to - t_from
-    total_ms = max(audio_ms + TAIL_MS, int(MIN_SEC * 1000))
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        # 1) ayet sesini kes
-        aud = td / "a.m4a"
-        # atrim + asetpts: zaman damgaları ayetin başından sıfırlanır; afade bu yüzden ayete göre doğru zamanda başlar
-        af = (f"atrim=start={t_from / 1000:.3f}:end={t_to / 1000:.3f},asetpts=PTS-STARTPTS,"
-              f"afade=t=out:st={max(0, audio_ms / 1000 - 0.25):.3f}:d=0.25")
-        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(mp3), "-af", af,
-                        "-c:a", "aac", "-b:a", "160k", str(aud)], check=True)
-        check_loud(aud, "kesilen ayet sesi")
+        # 1) sesi bul (yedekli)
+        au = get_audio(a, td)
+        aud, starts, audio_ms, method = au["path"], au["starts"], au["ms"], au["timing"]
+        if au["errors"]:
+            print("UYARI: ses denemeleri:", " | ".join(au["errors"]))
+        total_ms = max(audio_ms + TAIL_MS, int(MIN_SEC * 1000))
         # 2) her kelime için bir kare
         html_p = td / "reel.html"
         html_p.write_text(reel_html(a, data, theme), encoding="utf-8")
@@ -207,14 +278,17 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
             lines += [f"file '{f.as_posix()}'", f"duration {d / 1000:.3f}"]
         lines.append(f"file '{frames[-1][0].as_posix()}'")
         lst.write_text("\n".join(lines), encoding="utf-8")
+        # ses yoksa sessiz bir ses kanalı eklenir (Instagram'ın videoyu sorunsuz işlemesi için)
+        audio_in = ["-i", str(aud)] if aud else ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
         subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-                        "-i", str(aud), "-map", "0:v", "-map", "1:a", "-af", "apad",
+                        *audio_in, "-map", "0:v", "-map", "1:a", "-af", "apad",
                         "-vf", f"fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
                         "-profile:v", "high", "-c:a", "aac", "-b:a", "160k", "-t", f"{total_ms / 1000:.3f}",
                         "-movflags", "+faststart", str(out)], check=True)
-    max_db = check_loud(out, "Reels videosu")
-    return {"max_volume_db": max_db,"file": out.name, "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
-            "font_px": layout["fs"], "timing": method, "reciter": RECITER_NAME}
+    max_db = check_loud(out, "Reels videosu") if aud else None
+    return {"audio": au["source"], "audio_errors": au["errors"], "max_volume_db": max_db, "file": out.name,
+            "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
+            "font_px": layout["fs"], "timing": method, "reciter": RECITER_NAME if aud else None}
 
 
 def reel_caption(a: dict) -> str:

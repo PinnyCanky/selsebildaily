@@ -72,6 +72,20 @@ def ffmpeg() -> str:
     return p
 
 
+def check_loud(path: Path, what: str, min_db: float = -45.0) -> float:
+    """Sesin gerçekten duyulabilir olduğunu doğrular; sessizse hata verir (sessiz Reels paylaşılmaz)."""
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", str(path), "-map", "0:a", "-af", "volumedetect",
+                        "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    import re
+    m = re.search(r"max_volume:\s*(-?[\d.]+) dB", r.stderr)
+    if not m:
+        raise RuntimeError(f"{what}: ses kanalı bulunamadı")
+    db = float(m.group(1))
+    if db < min_db:
+        raise RuntimeError(f"{what}: ses sessiz görünüyor (en yüksek {db} dB)")
+    return db
+
+
 def chapter_info(surah: int) -> dict:
     AUDIO.mkdir(parents=True, exist_ok=True)
     p = AUDIO / f"timings_{surah:03d}.json"
@@ -163,9 +177,12 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
         td = Path(td)
         # 1) ayet sesini kes
         aud = td / "a.m4a"
-        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(mp3), "-ss", f"{t_from / 1000:.3f}",
-                        "-to", f"{t_to / 1000:.3f}", "-af", "afade=t=out:st=%.3f:d=0.25" % max(0, audio_ms / 1000 - 0.25),
+        # atrim + asetpts: zaman damgaları ayetin başından sıfırlanır; afade bu yüzden ayete göre doğru zamanda başlar
+        af = (f"atrim=start={t_from / 1000:.3f}:end={t_to / 1000:.3f},asetpts=PTS-STARTPTS,"
+              f"afade=t=out:st={max(0, audio_ms / 1000 - 0.25):.3f}:d=0.25")
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(mp3), "-af", af,
                         "-c:a", "aac", "-b:a", "160k", str(aud)], check=True)
+        check_loud(aud, "kesilen ayet sesi")
         # 2) her kelime için bir kare
         html_p = td / "reel.html"
         html_p.write_text(reel_html(a, data, theme), encoding="utf-8")
@@ -195,7 +212,8 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
                         "-vf", f"fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
                         "-profile:v", "high", "-c:a", "aac", "-b:a", "160k", "-t", f"{total_ms / 1000:.3f}",
                         "-movflags", "+faststart", str(out)], check=True)
-    return {"file": out.name, "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
+    max_db = check_loud(out, "Reels videosu")
+    return {"max_volume_db": max_db,"file": out.name, "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
             "font_px": layout["fs"], "timing": method, "reciter": RECITER_NAME}
 
 

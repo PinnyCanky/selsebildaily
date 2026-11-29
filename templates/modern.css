@@ -52,6 +52,9 @@ body {
 .reel .reel-text .w.up { opacity: .38; }
 .reel .reel-text .w.cur { color: var(--accent); }
 .reel .reel-text .pm { color: var(--accent); }
+.reel .besmele { font-size: 58px; margin-top: 34px; }
+.reel .besmele .btok.up { opacity: .38; }
+.reel .besmele .btok.cur { color: #fff8e6; text-shadow: 0 0 18px rgba(200, 168, 106, .7); }
 .reel .arrow { position: absolute; display: none; width: 0; height: 0;
   border-left: 20px solid transparent; border-right: 20px solid transparent; border-bottom: 30px solid var(--accent);
   filter: drop-shadow(0 0 10px rgba(200, 168, 106, .55)); }

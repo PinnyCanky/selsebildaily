@@ -21,6 +21,7 @@ AUDIO = ROOT / "data" / "audio"
 FPS = 30
 MIN_SEC = 3.2      # Instagram Reels en az 3 sn
 TAIL_MS = 700      # ayet bitince kısa bekleme
+BES_GAP_MS = 400   # besmele ile ayet arasındaki kısa sessizlik
 FONT = (104, 58)   # Arapça yazı boyutu (max, min); min'de sığmazsa sayfalara bölünür
 
 esc = html.escape
@@ -43,24 +44,36 @@ window.setup = (maxFs, minFs) => {
   window._spans = spans; window._pageOf = tops.map(tp => pageOfLine[tp]);
   return { fs, pages: page + 1 };
 };
+window.arrowAt = (el) => {
+  const ar = document.getElementById('arrow');
+  if (!el) { ar.style.display = 'none'; return; }
+  const r = el.getBoundingClientRect();
+  ar.style.display = 'block';
+  ar.style.left = (r.left + r.width / 2 - 20) + 'px';
+  ar.style.top = (r.bottom + 6) + 'px';
+};
+// wi >= 0: ayet kelimesi; wi === -1: ayet henüz başlamadı (ilk sayfa, tüm kelimeler soluk)
 window.show = (wi) => {
   const spans = window._spans, pageOf = window._pageOf;
+  document.querySelectorAll('.btok').forEach(s => s.classList.remove('cur', 'up'));
   let ti = spans.findIndex(s => s.dataset.i == String(wi));
-  const p = ti >= 0 ? pageOf[ti] : pageOf[pageOf.length - 1];
+  const p = ti >= 0 ? pageOf[ti] : (wi === -1 ? 0 : pageOf[pageOf.length - 1]);
   spans.forEach((s, k) => {
     s.style.display = pageOf[k] === p ? '' : 'none';
     if (s.dataset.i !== undefined) {
       const i = +s.dataset.i;
       s.classList.toggle('cur', i === wi);
-      s.classList.toggle('up', wi >= 0 && i > wi);
+      s.classList.toggle('up', wi === -1 || (wi >= 0 && i > wi));
     }
   });
-  const ar = document.getElementById('arrow');
-  if (ti < 0) { ar.style.display = 'none'; return; }
-  const r = spans[ti].getBoundingClientRect();
-  ar.style.display = 'block';
-  ar.style.left = (r.left + r.width / 2 - 20) + 'px';
-  ar.style.top = (r.bottom + 6) + 'px';
+  window.arrowAt(ti >= 0 ? spans[ti] : null);
+};
+// besmele okunurken: ayet soluk bekler, ok besmele kelimesinin altında
+window.showB = (bi) => {
+  window.show(-1);
+  const b = [...document.querySelectorAll('.btok')];
+  b.forEach((s, k) => { s.classList.toggle('cur', k === bi); s.classList.toggle('up', k > bi); });
+  window.arrowAt(b[bi]);
 };
 """
 
@@ -158,7 +171,10 @@ def reel_html(a: dict, data: dict, theme: str) -> str:
         di = f' data-i="{i}"' if i is not None else ""
         spans.append(f'<span class="{cls}"{di}>{esc(tok)} </span>')
     spans.append(f'<span class="tok pm">۝{str(a["ayah"]).translate(AR_DIGITS)}</span>')
-    bes = f'<div class="besmele">{data["besmele"]}</div>' if a["besmele_header"] else ""
+    bes = ""
+    if a["besmele_header"]:
+        btoks = "".join(f'<span class="btok">{esc(w)} </span>' for w in data["besmele"].split())
+        bes = f'<div class="besmele">{btoks}</div>'
     body = (f'{bes}<div class="fit"><div class="content"><div class="arabic reel-text" id="t">{"".join(spans)}</div>'
             f'</div></div><div class="arrow" id="arrow"></div>'
             f'<div class="reciter">Kâri: <span>{RECITER_NAME}</span></div>')
@@ -253,8 +269,31 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
         aud, starts, audio_ms, method = au["path"], au["starts"], au["ms"], au["timing"]
         if au["errors"]:
             print("UYARI: ses denemeleri:", " | ".join(au["errors"]))
-        total_ms = max(audio_ms + TAIL_MS, int(MIN_SEC * 1000))
-        # 2) her kelime için bir kare
+        # 1b) videoda besmele yazıyorsa besmele sesini de başa ekle (Fâtiha 1 = besmele kaydı)
+        bes_info, offset = None, 0
+        if a["besmele_header"] and aud:
+            bd = td / "bes"
+            bd.mkdir()
+            ba = get_audio(data["ayahs"][0], bd)
+            if ba["path"]:
+                both = td / "ab.m4a"
+                norm = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+                subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", str(ba["path"]), "-i", str(aud),
+                                "-filter_complex",
+                                f"[0:a]{norm},apad=pad_dur={BES_GAP_MS / 1000}[b];[1:a]{norm}[v];[b][v]concat=n=2:v=0:a=1",
+                                "-c:a", "aac", "-b:a", "160k", str(both)], check=True)
+                check_loud(both, "besmele + ayet sesi")
+                offset = ba["ms"] + BES_GAP_MS
+                bes_info = {"source": ba["source"], "ms": ba["ms"], "starts": ba["starts"]}
+                aud = both
+            else:
+                print("UYARI: besmele sesi bulunamadı, yalnızca ayet sesi kullanılacak")
+        total_ms = max(offset + audio_ms + TAIL_MS, int(MIN_SEC * 1000))
+        # 2) her kelime için bir kare: (js durumu, başlangıç ms)
+        states = []
+        if bes_info:
+            states += [(f"window.showB({k})", s) for k, s in enumerate(bes_info["starts"])]
+        states += [(f"window.show({i})", offset + s) for i, s in enumerate(starts)]
         html_p = td / "reel.html"
         html_p.write_text(reel_html(a, data, theme), encoding="utf-8")
         page.set_viewport_size({"width": 1080, "height": 1920})
@@ -263,12 +302,12 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
             page.evaluate("Promise.all([...document.fonts].map(f => f.load())).then(() => document.fonts.ready).then(() => true)")
             layout = page.evaluate(f"window.setup({FONT[0]}, {FONT[1]})")
             frames = []
-            for i, s in enumerate(starts):
-                page.evaluate(f"window.show({i})")
-                f = td / f"f{i:04d}.png"
+            for k, (js, s) in enumerate(states):
+                page.evaluate(js)
+                f = td / f"f{k:04d}.png"
                 page.screenshot(path=str(f))
-                end = starts[i + 1] if i + 1 < len(starts) else total_ms
-                frames.append((f, max(1, end - (s if i else 0))))
+                end = states[k + 1][1] if k + 1 < len(states) else total_ms
+                frames.append((f, max(1, end - (s if k else 0))))
         finally:
             page.set_viewport_size({"width": 1080, "height": 1350})
         # 3) kareler + ses -> mp4
@@ -287,6 +326,7 @@ def make_reel(a: dict, data: dict, theme: str, out: Path, page) -> dict:
                         "-movflags", "+faststart", str(out)], check=True)
     max_db = check_loud(out, "Reels videosu") if aud else None
     return {"audio": au["source"], "audio_errors": au["errors"], "max_volume_db": max_db, "file": out.name,
+            "besmele_audio": bes_info["source"] if bes_info else None,
             "duration_ms": total_ms, "words": len(starts), "pages": layout["pages"],
             "font_px": layout["fs"], "timing": method, "reciter": RECITER_NAME if aud else None}
 

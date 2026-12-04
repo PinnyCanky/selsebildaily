@@ -76,18 +76,68 @@ def publish_carousel(user_id: str, urls: list[str], text: str) -> str:
 
 
 def finish(user_id: str, container_id: str) -> str:
-    """Konteyner hazır olana kadar bekler ve yayınlar."""
-    for _ in range(60):
+    """Konteyner hazır olana kadar bekler ve yayınlar. (Seyrek sorgu: Meta istek sınırına takılmamak için)"""
+    time.sleep(4)
+    for _ in range(80):
         st = ig_api.api("GET", container_id, fields="status_code").get("status_code")
         if st == "FINISHED":
             break
         if st in ("ERROR", "EXPIRED"):
             raise RuntimeError(f"Medya hazırlanamadı: {st}")
-        time.sleep(5)
+        time.sleep(8)
     else:
         raise RuntimeError("Medya hazırlama zaman aşımı")
     pub = ig_api.api("POST", f"{user_id}/media_publish", creation_id=container_id)
     return pub["id"]
+
+
+def is_rate_limit(e: Exception) -> bool:
+    s = str(e).lower()
+    return any(k in s for k in ("request limit", "rate limit", "(#4)", "(#17)", "(#32)", "(#613)", "too many"))
+
+
+def find_published(user_id: str, ref: str, kind: str, prefix: str = "") -> dict | None:
+    """Hesapta son 3 günde bu ayet için (aynı türde) paylaşım var mı? Açıklamanın ilk satırındaki '(sure:ayet)' ile bakılır."""
+    data = ig_api.api("GET", f"{user_id}/media", fields="id,media_product_type,caption,timestamp,permalink",
+                      limit=30).get("data", [])
+    cutoff = time.time() - 3 * 86400
+    for m in data:
+        first = (m.get("caption") or "").split("\n", 1)[0]
+        ts = time.mktime(time.strptime(m["timestamp"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        if (m.get("media_product_type") == kind and f"({ref})" in first and first.startswith(prefix)
+                and ts >= cutoff):
+            return m
+    return None
+
+
+def publish_once(user_id: str, ref: str, kind: str, do_publish, prefix: str = "") -> str:
+    """Aynı ayet asla iki kez paylaşılmaz:
+    önce hesapta var mı bakılır; hata olursa paylaşımın yine de gerçekleşip gerçekleşmediği kontrol edilir;
+    istek sınırı hatasında bekleyip yeniden denenir."""
+    for attempt in range(3):
+        found = find_published(user_id, ref, kind, prefix)
+        if found:
+            print(f"{kind} {ref} zaten hesapta var, tekrar paylaşılmadı: {found.get('permalink')}")
+            return found["id"]
+        try:
+            return do_publish()
+        except Exception as e:  # noqa: BLE001
+            print(f"UYARI: {kind} {ref} paylaşımında hata: {e}")
+            time.sleep(30)  # Meta'nın paylaşımı listeye yansıtması için
+            try:
+                found = find_published(user_id, ref, kind, prefix)
+            except Exception as e2:  # noqa: BLE001
+                # Durumu doğrulayamıyorsak tekrar denemeyiz (çift paylaşım riski)
+                raise RuntimeError(f"Paylaşım hatası ve doğrulanamadı: {e} / {e2}") from e
+            if found:
+                print(f"Meta hata döndürdü ama paylaşım gerçekleşmiş: {found.get('permalink')}")
+                return found["id"]
+            if is_rate_limit(e) and attempt < 2:
+                print("İstek sınırı: 3 dakika bekleyip yeniden denenecek")
+                time.sleep(180)
+                continue
+            raise
+    raise RuntimeError(f"{kind} {ref} paylaşılamadı")
 
 
 def publish_reel(user_id: str, url: str, text: str, share_to_feed: bool = False) -> str:
@@ -163,8 +213,10 @@ def main():
         for gi, g in enumerate(groups):
             if gi < len(media_ids):
                 continue  # bu parça önceki denemede paylaşılmış
-            t = text if len(groups) == 1 else f"({gi + 1}/{len(groups)}) {text}"
-            media_ids.append(publish_carousel(user_id, g, t))
+            prefix = "" if len(groups) == 1 else f"({gi + 1}/{len(groups)}) "
+            t = prefix + text
+            media_ids.append(publish_once(user_id, meta["ref"], "FEED",
+                                          lambda g=g, t=t: publish_carousel(user_id, g, t), prefix))
             meta["media_ids"] = media_ids
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         meta["published"] = True
@@ -194,7 +246,9 @@ def main():
         # Reels: yalnızca Arapça + tilavet; başarısız olursa post etkilenmez
         if want_reel and meta.get("reel") and not meta.get("reel_id"):
             try:
-                meta["reel_id"] = publish_reel(user_id, f"{base}/{meta['reel']['file']}", reel_caption(a))
+                meta["reel_id"] = publish_once(
+                    user_id, meta["ref"], "REELS",
+                    lambda: publish_reel(user_id, f"{base}/{meta['reel']['file']}", reel_caption(a)))
                 print("Reels paylaşıldı:", meta["reel_id"])
             except Exception as e:  # noqa: BLE001
                 meta["reel_error"] = str(e)[:300]

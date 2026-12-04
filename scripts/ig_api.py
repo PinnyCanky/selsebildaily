@@ -38,7 +38,10 @@ def api(method: str, path: str, **params):
         data = {"raw": r.text[:300]}
     if r.status_code >= 400 or "error" in data:
         err = data.get("error", data)
-        raise RuntimeError(f"API hatası ({r.status_code}): {err.get('message', err) if isinstance(err, dict) else err}")
+        usage = r.headers.get("x-app-usage") or r.headers.get("x-business-use-case-usage") or ""
+        code = f"(#{err.get('code')}) " if isinstance(err, dict) and err.get("code") else ""
+        msg = err.get("message", err) if isinstance(err, dict) else err
+        raise RuntimeError(f"API hatası ({r.status_code}): {code}{msg}" + (f" | kullanım: {usage[:200]}" if usage else ""))
     return data
 
 

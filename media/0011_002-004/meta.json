@@ -1,0 +1,28 @@
+{
+ "id": 11,
+ "ref": "2:4",
+ "slides": [
+  "002_004_01.jpg",
+  "002_004_02.jpg",
+  "002_004_03.jpg",
+  "002_004_04.jpg",
+  "002_004_05.jpg"
+ ],
+ "published": false,
+ "stories": [
+  "story.jpg"
+ ],
+ "reel": {
+  "audio": "sure kaydı",
+  "audio_errors": [],
+  "max_volume_db": -5.2,
+  "file": "reel.mp4",
+  "besmele_audio": null,
+  "duration_ms": 16530,
+  "words": 12,
+  "pages": 1,
+  "font_px": 104,
+  "timing": "kelime zamanlaması",
+  "reciter": "Mishary Rashid Alafasy"
+ }
+}

@@ -8,7 +8,7 @@
   "002_006_04.jpg",
   "002_006_05.jpg"
  ],
- "published": false,
+ "published": true,
  "stories": [
   "story.jpg"
  ],
@@ -24,5 +24,14 @@
   "font_px": 104,
   "timing": "kelime zamanlaması",
   "reciter": "Mishary Rashid Alafasy"
- }
+ },
+ "media_ids": [
+  "18025230491728962"
+ ],
+ "published_at": "2026-12-09 07:39:02",
+ "permalink": "https://www.instagram.com/p/DguD8XJlS45/",
+ "story_ids": [
+  "17927101482221105"
+ ],
+ "reel_id": "17984295576175799"
 }
